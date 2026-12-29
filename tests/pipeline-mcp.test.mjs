@@ -85,13 +85,18 @@ describe('Pipeline MCP / headless', () => {
     if (tempBase) rmSync(tempBase, { recursive: true, force: true });
   });
 
-  it('processPcm with inject:false returns refined text without injecting', async () => {
+  it('accepts a clean stream without a reason and respects inject:false', async () => {
     const cfg = makeFakeConfig({ _baseDir: tempBase });
     loadSkills(cfg.skillsDir);
     const statuses = [];
     const injections = [];
     const refinements = [];
     const provider = makeFakeProvider(refinements);
+    const stream = provider.refineStream;
+    provider.refineStream = async (...args) => ({
+      ...(await stream(...args)),
+      stopReason: 'unknown',
+    });
 
     const pipeline = new Pipeline({
       cfg,
@@ -110,6 +115,7 @@ describe('Pipeline MCP / headless', () => {
     const result = await pipeline.processPcm(samplePcm(), { inject: false });
 
     assert.equal(result.text, 'REFINED: hello world');
+    assert.equal(result.stopReason, 'unknown');
     assert.equal(result.transcription, 'hello world');
     assert.ok(result.sessionDir);
     assert.equal(injections.length, 0);
@@ -168,6 +174,42 @@ describe('Pipeline MCP / headless', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  for (const stopReason of ['content_filter', 'refusal', 'length']) {
+    it(`retains the raw words after ${stopReason} instead of inserting a partial reply`, async () => {
+      const cfg = makeFakeConfig({ _baseDir: tempBase, progressiveInjection: false });
+      loadSkills(cfg.skillsDir);
+      const provider = makeFakeProvider([]);
+      provider.refine = provider.refineStream = async () => ({
+        text: stopReason === 'refusal' ? '' : 'partial',
+        stopReason,
+        durationMs: 1,
+      });
+      const injections = [];
+      const pipeline = new Pipeline({
+        cfg,
+        provider,
+        transcribeAudio: async () => ({ text: 'spoken request', stderr: '', durationMs: 1 }),
+        inject: async (text) => injections.push(text),
+      });
+
+      const error = {
+        name: 'IncompleteRefinementError',
+        stopReason,
+        transcription: 'spoken request',
+      };
+      if (stopReason === 'refusal') error.message = /^(?!.*partial text).*refusal/i;
+      await assert.rejects(pipeline.refineText('spoken request'), error);
+      await assert.rejects(pipeline.processPcm(samplePcm(), { inject: false }), error);
+      pipeline.start();
+      await pipeline.handleAudioChunk(samplePcm());
+      assert.equal(pipeline.canInsertRaw(), true);
+      await assert.rejects(pipeline.refineLast(), error);
+      assert.deepEqual(injections, []);
+      await pipeline.insertRaw();
+      assert.deepEqual(injections, ['spoken request']);
+    });
+  }
 
   it('keeps typing progressively and still rejects a truncated stream', async () => {
     const cfg = makeFakeConfig({ _baseDir: tempBase, progressiveInjection: true });

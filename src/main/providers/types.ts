@@ -1,3 +1,5 @@
+import type { IncompleteStopReason } from '../../shared/ipc.js';
+
 export type ProviderId = 'ollama' | 'openai-compat' | 'anthropic';
 
 export interface ProviderConfig {
@@ -23,7 +25,7 @@ export interface RefineRequest {
   images?: ImageAttachment[];
 }
 
-export type StopReason = 'end' | 'length' | 'aborted' | 'unknown';
+export type StopReason = 'end' | 'unknown' | IncompleteStopReason;
 
 export interface RefineResponse {
   text: string;
@@ -42,13 +44,19 @@ export function normalizeStopReason(reason: string | null | undefined): StopReas
       return 'end';
     case 'length':
     case 'max_tokens':
+    case 'model_context_window_exceeded':
       return 'length';
+    case 'content_filter':
+    case 'refusal':
+      return reason;
     case 'abort':
     case 'aborted':
     case 'cancelled':
       return 'aborted';
     default:
-      return 'unknown';
+      // Compatible servers may omit the reason on a clean stream. An explicit
+      // non-final stop (e.g. tool_calls) is not a finished refinement.
+      return reason ? `unexpected:${reason}` : 'unknown';
   }
 }
 

@@ -67,12 +67,19 @@ export interface InfoPayload {
   progressiveInjection: boolean;
 }
 
+export type IncompleteStopReason =
+  | 'length'
+  | 'aborted'
+  | 'content_filter'
+  | 'refusal'
+  | `unexpected:${string}`;
+
 export interface ErrorPayload {
   message: string;
   sessionDir: string;
   partialText?: string;
   transcription?: string;
-  stopReason?: 'length' | 'aborted';
+  stopReason?: IncompleteStopReason;
   copiedToClipboard?: boolean;
   /** The words behind this error are still held, so "Insert raw" can use them. */
   canInsertRaw?: boolean;
