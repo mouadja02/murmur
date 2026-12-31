@@ -68,11 +68,7 @@ export interface InfoPayload {
 }
 
 export type IncompleteStopReason =
-  | 'length'
-  | 'aborted'
-  | 'content_filter'
-  | 'refusal'
-  | `unexpected:${string}`;
+  'length' | 'aborted' | 'content_filter' | 'refusal' | `unexpected:${string}`;
 
 export interface ErrorPayload {
   message: string;
