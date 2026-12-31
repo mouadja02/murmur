@@ -183,6 +183,16 @@ describe('streaming providers', () => {
     }
   });
 
+  it('openai-compat accepts eos_token as a natural stop', async () => {
+    // text-generation-inference 1.x streams this instead of "stop".
+    const p = new OpenAiCompatProvider({ ...CFG, id: 'openai-compat', baseUrl: 'http://x/v1' });
+    const choices = [{ delta: { content: 'complete' }, finish_reason: 'eos_token' }];
+    serve([`data: ${JSON.stringify({ choices })}\n\n`, 'data: [DONE]\n\n']);
+    const response = await p.refineStream(REQ, { onToken: () => {} });
+    assert.equal(response.stopReason, 'end');
+    assert.equal(response.text, 'complete');
+  });
+
   for (const [reason, expected] of [
     ['refusal', 'refusal'],
     ['model_context_window_exceeded', 'length'],

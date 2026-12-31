@@ -41,6 +41,7 @@ export function normalizeStopReason(reason: string | null | undefined): StopReas
     case 'stop_sequence':
     case 'done':
     case 'eos':
+    case 'eos_token':
       return 'end';
     case 'length':
     case 'max_tokens':
