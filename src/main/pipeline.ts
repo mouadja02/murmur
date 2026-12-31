@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { BrowserWindow } from 'electron';
 import {
   type ErrorPayload,
+  type IncompleteStopReason,
   IPC_ERROR,
   IPC_QUEUE_DEPTH,
   IPC_START_RECORDING,
@@ -83,7 +84,7 @@ export class DictationError extends Error {
 }
 
 /**
- * A provider returned text but explicitly said generation was incomplete.
+ * A provider explicitly reported that generation was incomplete.
  * Keeping this distinct from transport errors lets MCP callers inspect the
  * partial text and original transcription without treating it as success.
  */
@@ -91,18 +92,19 @@ export class IncompleteRefinementError extends DictationError {
   constructor(
     public readonly partialText: string,
     transcription: string,
-    public readonly stopReason: Extract<StopReason, 'length' | 'aborted'>,
+    public readonly stopReason: IncompleteStopReason,
     public readonly sessionDir: string | undefined,
     public readonly copiedToClipboard: boolean,
   ) {
-    super(
-      `${stopReason === 'length' ? 'Refinement was cut off by the provider' : 'Refinement stream ended early'}; ` +
-        (copiedToClipboard
-          ? 'partial text was copied to the clipboard. '
-          : 'partial text is available in the error result. ') +
-        'The raw transcription is retained for retry.',
-      transcription,
-    );
+    let message = `The provider stopped refinement (${stopReason}).`;
+    if (stopReason === 'length') message = 'Refinement was cut off by the provider.';
+    if (stopReason === 'aborted') message = 'Refinement stream ended early.';
+    if (partialText) {
+      message += copiedToClipboard
+        ? ' Partial text was copied to the clipboard.'
+        : ' Partial text is available in the error result.';
+    }
+    super(`${message} The raw transcription is retained for retry.`, transcription);
     this.name = 'IncompleteRefinementError';
   }
 }
@@ -257,15 +259,13 @@ export class Pipeline {
   private statusBeforeQueueFull: Status = 'idle';
   private stopRequested = false;
 
-  private async rejectIncompleteRefinement(
+  private async checkRefinement(
     response: { text: string; stopReason?: StopReason },
     transcription: string,
     opts: { sessionDir?: string; copyToClipboard: boolean },
-  ): Promise<never> {
+  ): Promise<void> {
     const stopReason = response.stopReason;
-    if (stopReason !== 'length' && stopReason !== 'aborted') {
-      throw new Error('rejectIncompleteRefinement called for a complete response');
-    }
+    if (!stopReason || stopReason === 'end' || stopReason === 'unknown') return;
 
     let copiedToClipboard = false;
     if (opts.copyToClipboard && response.text && this.deps.copyToClipboard) {
@@ -840,11 +840,8 @@ export class Pipeline {
       userPrompt: text,
     });
     const refined = response.text;
-    if (response.stopReason === 'length' || response.stopReason === 'aborted') {
-      // Callers get the partial text in the error; an MCP call must not
-      // overwrite the user's clipboard as a side effect.
-      await this.rejectIncompleteRefinement(response, text, { copyToClipboard: false });
-    }
+    // An MCP call must not overwrite the user's clipboard as a side effect.
+    await this.checkRefinement(response, text, { copyToClipboard: false });
     if (!refined) {
       throw new Error(`${provider.config.displayName} returned empty refinement`);
     }
@@ -935,12 +932,10 @@ export class Pipeline {
       timings.stopReason = stopReason;
       session.writeRefined(refined);
 
-      if (stopReason === 'length' || stopReason === 'aborted') {
-        await this.rejectIncompleteRefinement(response, transcription, {
-          sessionDir: session.dir,
-          copyToClipboard: true,
-        });
-      }
+      await this.checkRefinement(response, transcription, {
+        sessionDir: session.dir,
+        copyToClipboard: true,
+      });
 
       if (!refined) throw new Error(`${provider.config.displayName} returned empty refinement`);
 
@@ -1096,18 +1091,15 @@ export class Pipeline {
       timings.refineMs = Date.now() - rStart;
       timings.stopReason = stopReason;
       session.writeRefined(refined);
+      await this.checkRefinement(response, transcription, {
+        sessionDir: session.dir,
+        copyToClipboard: shouldInject,
+      });
+
+      if (!refined) throw new Error(`${provider.config.displayName} returned empty refinement`);
       console.log(
         `[pipeline] refinement complete (${timings.refineMs} ms, ${refined.length} chars)`,
       );
-
-      if (stopReason === 'length' || stopReason === 'aborted') {
-        await this.rejectIncompleteRefinement(response, transcription, {
-          sessionDir: session.dir,
-          copyToClipboard: shouldInject,
-        });
-      }
-
-      if (!refined) throw new Error(`${provider.config.displayName} returned empty refinement`);
 
       const delivered = await this.deliverRefined(
         refined,

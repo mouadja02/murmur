@@ -235,7 +235,7 @@ function registerMurmurTools(
         inject: args.inject ?? false,
         ...(signals.length > 0 ? { signal: AbortSignal.any(signals) } : {}),
       });
-      // A length-limited or aborted refinement never gets here: the pipeline
+      // An explicitly incomplete refinement never gets here: the pipeline
       // throws IncompleteRefinementError, which toolError() turns into a
       // structured partial result.
       return textResult({

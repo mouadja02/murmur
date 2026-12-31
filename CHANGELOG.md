@@ -6,6 +6,18 @@ listed on the [GitHub releases page](https://github.com/mouadja02/murmur/release
 
 ## [Unreleased]
 
+### Fixed
+
+- A refinement the provider filtered, refused or stopped for another reason than finishing
+  (`content_filter`, `refusal`, `model_context_window_exceeded`, `tool_calls`, ...) is no longer
+  treated as a finished prompt. Dictation, **Refine last** and the MCP tools report the reason and
+  keep the raw transcription, so **Insert raw** still works. Servers that send no reason on a
+  cleanly ended stream are unaffected. Thanks to @qiqi5488 (#96).
+
+### Changed
+
+- Updated Electron to 45.8.2, the MCP SDK to 1.32.3, Biome to 2.6.11 and TypeScript to 7.1.2.
+
 ## [1.0.2] - 2026-11-18
 
 ### Fixed

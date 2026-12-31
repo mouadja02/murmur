@@ -164,6 +164,55 @@ describe('streaming providers', () => {
     assert.equal(aborted.stopReason, 'aborted');
   });
 
+  it('keeps content_filter distinct from a missing reason on a clean stream', async () => {
+    const p = new OpenAiCompatProvider({ ...CFG, id: 'openai-compat', baseUrl: 'http://x/v1' });
+    const message = { role: 'assistant', content: 'partial' };
+    serve([JSON.stringify({ choices: [{ message, finish_reason: 'content_filter' }] })]);
+    assert.equal((await p.refine(REQ)).stopReason, 'content_filter');
+
+    for (const [reason, expected] of [
+      ['content_filter', 'content_filter'],
+      ['tool_calls', 'unexpected:tool_calls'],
+      [undefined, 'unknown'],
+    ]) {
+      const choices = [{ delta: message, finish_reason: reason }];
+      serve([`data: ${JSON.stringify({ choices })}\n\n`, 'data: [DONE]\n\n']);
+      const response = await p.refineStream(REQ, { onToken: () => {} });
+      assert.equal(response.stopReason, expected);
+      assert.equal(response.text, 'partial');
+    }
+  });
+
+  it('openai-compat accepts eos_token as a natural stop', async () => {
+    // text-generation-inference 1.x streams this instead of "stop".
+    const p = new OpenAiCompatProvider({ ...CFG, id: 'openai-compat', baseUrl: 'http://x/v1' });
+    const choices = [{ delta: { content: 'complete' }, finish_reason: 'eos_token' }];
+    serve([`data: ${JSON.stringify({ choices })}\n\n`, 'data: [DONE]\n\n']);
+    const response = await p.refineStream(REQ, { onToken: () => {} });
+    assert.equal(response.stopReason, 'end');
+    assert.equal(response.text, 'complete');
+  });
+
+  for (const [reason, expected] of [
+    ['refusal', 'refusal'],
+    ['model_context_window_exceeded', 'length'],
+  ]) {
+    it(`anthropic reports ${reason} in plain and streaming responses`, async () => {
+      const p = new AnthropicProvider({ ...CFG, id: 'anthropic', baseUrl: 'http://x/v1' });
+      const content = [{ type: 'text', text: 'partial' }];
+      serve([JSON.stringify({ content, stop_reason: reason })]);
+      assert.equal((await p.refine(REQ)).stopReason, expected);
+      serve([
+        'data: {"type":"content_block_delta","delta":{"text":"partial"}}\n\n',
+        `data: {"type":"message_delta","delta":{"stop_reason":"${reason}"}}\n\n`,
+        'data: {"type":"message_stop"}\n\n',
+      ]);
+      const response = await p.refineStream(REQ, { onToken: () => {} });
+      assert.equal(response.stopReason, expected);
+      assert.equal(response.text, 'partial');
+    });
+  }
+
   it('openai-compat surfaces mid-stream errors', async () => {
     serve([`data: ${JSON.stringify({ error: { message: 'context overflow' } })}\n\n`]);
     const p = new OpenAiCompatProvider({ ...CFG, id: 'openai-compat', baseUrl: 'http://x/v1' });
